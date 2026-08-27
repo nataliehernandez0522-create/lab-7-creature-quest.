@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LAB 7: Creature Quest</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#050817;color:#fff;font-family:Arial,system-ui,sans-serif}
+canvas{width:100%;height:100%;display:block}
+.hud{position:fixed;inset:0;pointer-events:none}.top{display:flex;justify-content:space-between;gap:10px;padding:12px}
+.panel{background:#0c1530e8;border:2px solid #4e70c9;border-radius:16px;padding:10px 14px;box-shadow:0 8px 30px #0008;backdrop-filter:blur(7px)}
+#stats{font-weight:900}.quest{width:min(430px,52vw)}.quest b{color:#7feaff}
+.bar{height:8px;background:#202c4d;border-radius:20px;overflow:hidden;margin-top:7px}.bar i{display:block;height:100%;width:0;background:#69e6ff}
+.controls{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);display:flex;gap:8px;flex-wrap:wrap;justify-content:center;pointer-events:auto}
+button{border:0;border-radius:13px;background:#6658e8;color:white;padding:11px 14px;font-weight:900;cursor:pointer;box-shadow:0 4px 0 #40379e}
+button:hover{filter:brightness(1.15)}button:active{transform:translateY(3px);box-shadow:0 1px 0 #40379e}
+#modal{position:fixed;inset:0;background:#02040dcc;display:none;align-items:center;justify-content:center;padding:18px;pointer-events:auto}
+.box{width:min(720px,96vw);max-height:85vh;overflow:auto;background:#0c1530;border:2px solid #69e6ff;border-radius:24px;padding:24px;box-shadow:0 0 80px #24dfff33}
+.box h1{margin:0 0 8px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:15px 0}
+.pet{background:#172343;border:1px solid #344a81;border-radius:15px;padding:12px;cursor:pointer}.pet:hover{border-color:#69e6ff;transform:translateY(-2px)}
+.tag{display:inline-block;background:#26345e;border-radius:8px;padding:3px 7px;font-size:12px;margin:2px}.dim{opacity:.7}
+#toast{position:fixed;top:90px;left:50%;transform:translate(-50%,-15px);background:#fff;color:#0a1026;padding:10px 17px;border-radius:999px;font-weight:900;opacity:0;transition:.25s;pointer-events:none}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+.mobile{display:none;position:fixed;bottom:105px;left:18px;pointer-events:auto}.mobile button{width:52px;height:52px;padding:0;font-size:20px}
+@media(max-width:700px){.quest{display:none}.controls{width:96%;bottom:10px}.controls button{padding:9px 11px}.mobile{display:grid;grid-template-columns:repeat(3,52px);gap:5px}.mobile button:nth-child(1){grid-column:2}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div class="hud">
+ <div class="top">
+  <div class="panel" id="stats"></div>
+  <div class="panel quest"><b>QUEST • Escape LAB 7</b><br><span id="quest">Find 3 creatures.</span><div class="bar"><i id="progress"></i></div></div>
+ </div>
+</div>
+
+<div class="controls">
+ <button onclick="explore()">🔍 Explore</button>
+ <button onclick="fusion()">🧬 Fusion</button>
+ <button onclick="pets()">🐾 Pets</button>
+ <button onclick="feed()">🍎 Feed</button>
+ <button onclick="mapView()">🗺️ Map</button>
+ <button onclick="newGame()">↻ New Game</button>
+</div>
+<div class="mobile">
+ <button onclick="move(0,-1)">▲</button><button onclick="move(-1,0)">◀</button><button onclick="move(1,0)">▶</button><button onclick="move(0,1)">▼</button>
+</div>
+
+<div id="toast"></div>
+<div id="modal"><div class="box"><div id="content"></div><br><button onclick="closeModal()">Close</button></div></div>
+
+<script>
+const canvas=document.getElementById("game"),ctx=canvas.getContext("2d");
+let W,H,dpr;
+function resize(){dpr=devicePixelRatio||1;W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener("resize",resize);resize();
+
+const creatures=[
+ {name:"Glowbug",emoji:"🐛",power:2,rarity:"Common",color:"#ffe66d"},
+ {name:"Moss Turtle",emoji:"🐢",power:3,rarity:"Common",color:"#75d49b"},
+ {name:"Frost Fox",emoji:"🦊",power:4,rarity:"Uncommon",color:"#9ee8ff"},
+ {name:"Cloud Cat",emoji:"🐱",power:5,rarity:"Rare",color:"#d9c9ff"},
+ {name:"Spark Bird",emoji:"🐦",power:6,rarity:"Rare",color:"#ff9edb"},
+ {name:"Tiny Dragon",emoji:"🐲",power:8,rarity:"Legendary",color:"#ff756c"}
+];
+
+let game={stars:0,gems:5,discovered:0,pets:[],level:1,room:0,x:0,y:0,unlocked:[true,false,false],story:0};
+try{Object.assign(game,JSON.parse(localStorage.getItem("lab7save")||"{}"))}catch(e){}
+function save(){localStorage.setItem("lab7save",JSON.stringify(game));ui()}
+function ui(){
+ document.getElementById("stats").textContent=`⭐ ${game.stars}   💎 ${game.gems}   🐾 ${game.pets.length}   🧪 Lv.${game.level}`;
+ let n=Math.min(game.discovered,3), pct=n/3*100;
+ document.getElementById("progress").style.width=pct+"%";
+ document.getElementById("quest").textContent=game.discovered<3?`Find ${3-game.discovered} more creature${game.discovered==2?"":"s"} to unlock the next lab.`:game.unlocked[1]?`Explore, fuse pets, and find the hidden exit.`:`You found enough creatures! Lab 2 is unlocked.`;
+}
+function toast(t){let e=document.getElementById("toast");e.textContent=t;e.classList.add("on");clearTimeout(window.tt);window.tt=setTimeout(()=>e.classList.remove("on"),2200)}
+function modal(html){document.getElementById("content").innerHTML=html;document.getElementById("modal").style.display="flex"}
+function closeModal(){document.getElementById("modal").style.display="none"}
+
+function explore(){
+ let roll=Math.random(), c;
+ if(roll<.04)c=creatures[5]; else if(roll<.20)c=creatures[4]; else if(roll<.42)c=creatures[3]; else if(roll<.68)c=creatures[2]; else c=creatures[Math.floor(Math.random()*2)];
+ game.discovered++;
+ let pet={...c,id:Date.now()+Math.random(),level:1,energy:3,xp:0};
+ game.pets.push(pet);game.stars+=5+c.power;
+ if(game.discovered>=3&&!game.unlocked[1]){game.unlocked[1]=true;game.level++;modal(`<h1>🔓 LAB 2 UNLOCKED!</h1><p>You found three creatures. The security door opens and reveals a giant <b>Fusion Chamber</b>.</p><p>But something else is moving behind the glass...</p>`)}
+ else modal(`<h1>${c.emoji} ${c.name} found!</h1><p>A creature hops out of the glowing containment pod and decides to trust you.</p><span class="tag">${c.rarity}</span><span class="tag">Power ${c.power}</span><p>It is now your pet. Take care of it and use two pets in the Fusion Chamber to create a hybrid.</p>`);
+ save();
+}
+function fusion(){
+ if(game.pets.length<2){modal("<h1>🧬 Fusion Chamber</h1><p>You need at least <b>2 pets</b>. Explore the lab to find more creatures.</p>");return}
+ modal(`<h1>🧬 Choose two pets</h1><p>Click two pets to fuse them.</p><div class="grid">${game.pets.map((p,i)=>`<div class="pet" onclick="selectFusion(${i})"><div style="font-size:35px">${p.emoji}</div><b>${p.name}</b><br><span class="tag">Lv.${p.level}</span><span class="tag">⚡${p.energy}</span></div>`).join("")}</div><div id="fusionPick" class="dim">Pick the first pet.</div>`);
+ window.fusePick=[];
+}
+function selectFusion(i){
+ if(window.fusePick.includes(i))return;
+ window.fusePick.push(i);
+ let el=document.getElementById("fusionPick");el.textContent=`Selected ${window.fusePick.length}/2`;
+ if(window.fusePick.length===2){
+  let a=game.pets[window.fusePick[0]],b=game.pets[window.fusePick[1]];
+  let idx=(a.power+b.power+Math.floor(Math.random()*creatures.length))%creatures.length;
+  let base=creatures[idx];
+  let names=["Cosmic","Turbo","Crystal","Shadow","Mega","Moon"];
+  let ends=["Puff","Paws","Spark","Bean","Wing","Buddy"];
+  let hybrid={...base,name:names[Math.floor(Math.random()*names.length)]+" "+ends[Math.floor(Math.random()*ends.length)],level:Math.max(a.level,b.level)+1,energy:5,xp:0,id:Date.now()};
+  game.pets=game.pets.filter((_,n)=>!window.fusePick.includes(n));game.pets.push(hybrid);
+  game.gems+=2;game.stars+=15;game.level=Math.max(game.level,Math.min(10,game.level+1));save();
+  modal(`<h1>✨ HYBRID CREATED!</h1><p>${a.emoji} ${a.name} + ${b.emoji} ${b.name} became:</p><h2 style="font-size:30px">${hybrid.emoji} ${hybrid.name}</h2><span class="tag">Lv.${hybrid.level}</span><span class="tag">${hybrid.rarity}</span><span class="tag">Power ${hybrid.power+hybrid.level-1}</span>`);
+ }
+}
+function pets(){
+ if(!game.pets.length){modal("<h1>🐾 Pet Room</h1><p>Your room is empty. Find a creature in the lab!</p>");return}
+ modal(`<h1>🐾 My Creature Team</h1><p>Keep your pets happy. Happy pets gain energy and XP.</p><div class="grid">${game.pets.map(p=>`<div class="pet"><div style="font-size:38px">${p.emoji}</div><b>${p.name}</b><br><span class="tag">Lv.${p.level}</span><span class="tag">⚡${p.energy}/5</span><span class="tag">XP ${p.xp}/10</span><br><small class="dim">${p.rarity} • Power ${p.power+p.level-1}</small></div>`).join("")}</div>`);
+}
+function feed(){
+ if(!game.pets.length){toast("Find a pet first!");return}
+ let leveled=0;
+ game.pets.forEach(p=>{p.energy=Math.min(5,p.energy+2);p.xp+=3;if(p.xp>=10){p.xp-=10;p.level++;leveled++}});
+ game.stars+=game.pets.length*2;save();
+ toast(leveled?`🎉 ${leveled} pet leveled up!`:"🍎 Your pets are happy!");
+}
+function mapView(){
+ modal(`<h1>🗺️ LAB 7 MAP</h1><div class="grid">
+ <div class="pet"><h3>🟢 Lab 1</h3><p>Creature Pods</p><b>OPEN</b></div>
+ <div class="pet"><h3>${game.unlocked[1]?"🟢":"🔒"} Lab 2</h3><p>Fusion Chamber</p><b>${game.unlocked[1]?"OPEN":"LOCKED"}</b></div>
+ <div class="pet"><h3>${game.unlocked[2]?"🟢":"🔒"} Lab 3</h3><p>The Mystery Exit</p><b>${game.unlocked[2]?"OPEN":"LOCKED"}</b></div>
+ </div><p class="dim">Rumor: a legendary creature lives somewhere beyond Lab 3...</p>`);
+}
+function newGame(){
+ if(confirm("Start a new adventure? Your current save will be erased.")){localStorage.removeItem("lab7save");location.reload()}
+}
+function move(dx,dy){game.x=Math.max(-1,Math.min(1,game.x+dx));game.y=Math.max(-1,Math.min(1,game.y+dy));toast("You explored the lab...");if(Math.random()<.25)game.stars++;save()}
+
+addEventListener("keydown",e=>{
+ if(["INPUT","TEXTAREA"].includes(document.activeElement.tagName))return;
+ let k=e.key.toLowerCase();
+ if(k==="e")explore();if(k==="f")fusion();if(k==="p")pets();if(k==="m")mapView();
+ if(k==="w"||k==="arrowup")move(0,-1);if(k==="s"||k==="arrowdown")move(0,1);if(k==="a"||k==="arrowleft")move(-1,0);if(k==="d"||k==="arrowright")move(1,0);
+});
+
+function draw(){
+ let t=performance.now()/1000;ctx.clearRect(0,0,W,H);
+ let g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,"#101d46");g.addColorStop(1,"#060914");ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+
+ // Lab ceiling
+ ctx.fillStyle="#17244a";ctx.fillRect(0,0,W,H*.17);
+ for(let i=0;i<8;i++){let x=i*W/7;ctx.fillStyle=i%2?"#76eaff":"#b7c9ff";ctx.shadowBlur=15;ctx.shadowColor="#65ddff";ctx.fillRect(x+25,35,Math.max(40,W/11),7);ctx.shadowBlur=0}
+
+ // Back wall panels
+ for(let i=0;i<7;i++){let x=i*W/6-20;ctx.fillStyle="#101936";ctx.strokeStyle="#263a68";ctx.lineWidth=2;ctx.fillRect(x,H*.18,W/6-10,H*.47);ctx.strokeRect(x,H*.18,W/6-10,H*.47)}
+ // floor grid
+ ctx.fillStyle="#0d1328";ctx.fillRect(0,H*.65,W,H*.35);
+ ctx.strokeStyle="#202d4c";ctx.lineWidth=1;
+ for(let x=0;x<W;x+=55){ctx.beginPath();ctx.moveTo(x,H*.65);ctx.lineTo(x+(x-W/2)*.25,H);ctx.stroke()}
+ for(let y=H*.7;y<H;y+=42){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+
+ // containment pods
+ for(let i=0;i<5;i++){
+   let x=100+i*(Math.min(W,900)-200)/4, y=H*.38;
+   ctx.fillStyle="#101a37";ctx.strokeStyle="#4e74ad";ctx.lineWidth=3;ctx.fillRect(x-48,y-80,96,145);ctx.strokeRect(x-48,y-80,96,145);
+   ctx.fillStyle="#19345a";ctx.fillRect(x-38,y-70,76,112);
+   let c=creatures[(i+game.room)%creatures.length];
+   ctx.shadowBlur=10;ctx.shadowColor=c.color;ctx.font="42px serif";ctx.textAlign="center";ctx.fillText(c.emoji,x,y+18);ctx.shadowBlur=0;
+   ctx.fillStyle="#6b80aa";ctx.font="10px Arial";ctx.fillText("POD "+(i+1),x,y+60);
+ }
+ // central console
+ let cx=W/2,cy=H*.72;ctx.fillStyle="#17284b";ctx.fillRect(cx-145,cy-25,290,95);ctx.strokeStyle="#5d8bd0";ctx.strokeRect(cx-145,cy-25,290,95);
+ ctx.fillStyle="#6be8ff";ctx.fillRect(cx-105,cy-5,210,7);ctx.fillStyle="#233b66";ctx.fillRect(cx-105,cy+15,210,30);
+ ctx.fillStyle="#b9d6ff";ctx.font="bold 13px Arial";ctx.fillText("LAB 7 CONTROL • SECURITY "+(game.unlocked[1]?"PARTIALLY DISABLED":"ACTIVE"),cx,cy+38);
+
+ // player
+ let px=80+game.x*35,py=H*.72+game.y*20;ctx.textAlign="center";ctx.font="45px serif";ctx.fillText("🧑‍🚀",px,py);
+ ctx.font="bold 12px Arial";ctx.fillStyle="#fff";ctx.fillText("YOU",px,py+23);
+
+ // floating particles
+ for(let i=0;i<30;i++){let xx=(i*137+t*8)%W,yy=(i*71+t*13)%H;ctx.fillStyle="#72e8ff66";ctx.beginPath();ctx.arc(xx,yy,1+(i%3),0,Math.PI*2);ctx.fill()}
+ ctx.textAlign="left";ctx.font="bold 21px Arial";ctx.fillStyle="#fff";ctx.fillText("LAB 7: CREATURE QUEST",22,H*.86);
+ ctx.font="14px Arial";ctx.fillStyle="#91a6d4";ctx.fillText("WASD / Arrow Keys to explore • E Explore • F Fusion • P Pets • M Map",22,H*.86+26);
+ requestAnimationFrame(draw);
+}
+ui();draw();
+</script>
+</body>
+</html>
